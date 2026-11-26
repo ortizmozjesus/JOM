@@ -164,31 +164,56 @@
   }
 
   /* ======================================================================
-     ESCENAS DE HERRAMIENTAS (rejilla fija de 48 x 18)
+     ESCENAS DE HERRAMIENTAS
+     Se describen en una rejilla de 48 x 18 (coordenadas «gruesas»), pero se dibujan en una rejilla
+     fina K veces más densa en cada dirección (K = 3 o 5 según el tamaño): las líneas, campos y ondas
+     salen con mucho más detalle. Los textos y los marcadores se dibujan aparte, a tamaño legible.
      ====================================================================== */
   var COLS = 48, ROWS = 18, SOFT = 0, INK = 1, ACC = 2;
 
-  function Grid() { this.c = new Array(COLS * ROWS); this.l = new Uint8Array(COLS * ROWS); }
-  Grid.prototype.clear = function () { for (var i = 0; i < this.c.length; i++) this.c[i] = ''; };
-  Grid.prototype.put = function (x, y, c, lv) {
-    x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= COLS || y >= ROWS || !c || c === ' ') return;
-    var i = y * COLS + x; this.c[i] = c; this.l[i] = lv;
+  function Grid() { this.resize(1); }
+  Grid.prototype.resize = function (k) {
+    this.k = k; this.s = 1 / k; this.o = (k - 1) / 2; this.w = COLS * k; this.h = ROWS * k;
+    this.c = new Array(this.w * this.h); this.l = new Uint8Array(this.w * this.h); this.lab = [];
   };
-  Grid.prototype.str = function (x, y, s, lv) { for (var i = 0; i < s.length; i++) this.put(x + i, y, s.charAt(i), lv); };
+  Grid.prototype.clear = function () { for (var i = 0; i < this.c.length; i++) this.c[i] = ''; this.lab.length = 0; };
+  /* un carácter en la rejilla fina; x, y en coordenadas gruesas (admite decimales) */
+  Grid.prototype.put = function (x, y, c, lv) {
+    if (!c || c === ' ') return;
+    x = Math.round(x * this.k + this.o); y = Math.round(y * this.k + this.o);
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    var i = y * this.w + x; this.c[i] = c; this.l[i] = lv;
+  };
+  /* recorre todas las celdas finas con sus coordenadas gruesas */
+  Grid.prototype.each = function (fn) {
+    var k = this.k, o = this.o, i, j;
+    for (j = 0; j < this.h; j++) for (i = 0; i < this.w; i++) fn((i - o) / k, (j - o) / k);
+  };
+  /* rellena por completo las celdas gruesas [x, x+w) x [y, y+h) */
+  Grid.prototype.fill = function (x, y, w, h, c, lv) {
+    var k = this.k, i, j;
+    for (j = Math.round(y * k); j < Math.round((y + h) * k); j++) for (i = Math.round(x * k); i < Math.round((x + w) * k); i++) {
+      if (i < 0 || j < 0 || i >= this.w || j >= this.h) continue;
+      var n = j * this.w + i; this.c[n] = c; this.l[n] = lv;
+    }
+  };
+  /* texto y marcadores: a tamaño de celda gruesa, para que se lean */
+  Grid.prototype.str = function (x, y, s, lv) { for (var i = 0; i < s.length; i++) if (s.charAt(i) !== ' ') this.lab.push(x + i, y, s.charAt(i), lv); };
+  Grid.prototype.mark = function (x, y, c, lv) { this.lab.push(x, y, c, lv); };
   Grid.prototype.slope = function (dx, dy) {
     var ay = Math.abs(dy * CELL_ASPECT), ax = Math.abs(dx);
     if (ay < ax * 0.4) return '-'; if (ax < ay * 0.4) return '|'; return (dx * dy > 0) ? '\\' : '/';
   };
   Grid.prototype.line = function (x0, y0, x1, y1, lv, ch) {
     var c = ch || this.slope(x1 - x0, y1 - y0);
-    var n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1;
+    var n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * this.k) || 1;
     for (var s = 0; s <= n; s++) this.put(x0 + (x1 - x0) * s / n, y0 + (y1 - y0) * s / n, c, lv);
   };
   Grid.prototype.box = function (x, y, w, h, lv) {
-    var i;
-    for (i = 1; i < w - 1; i++) { this.put(x + i, y, '-', lv); this.put(x + i, y + h - 1, '-', lv); }
-    for (i = 1; i < h - 1; i++) { this.put(x, y + i, '|', lv); this.put(x + w - 1, y + i, '|', lv); }
-    this.put(x, y, '+', lv); this.put(x + w - 1, y, '+', lv); this.put(x, y + h - 1, '+', lv); this.put(x + w - 1, y + h - 1, '+', lv);
+    var r = x + w - 1, b = y + h - 1;
+    this.line(x, y, r, y, lv, '-'); this.line(x, b, r, b, lv, '-');
+    this.line(x, y, x, b, lv, '|'); this.line(r, y, r, b, lv, '|');
+    this.put(x, y, '+', lv); this.put(r, y, '+', lv); this.put(x, b, '+', lv); this.put(r, b, '+', lv);
   };
   function dist(dx, dy) { return Math.sqrt(dx * dx + dy * dy * CELL_ASPECT * CELL_ASPECT); }
   function fmt(n) { var s = String(Math.round(n)), o = ''; for (var i = 0; i < s.length; i++) { if (i && (s.length - i) % 3 === 0) o += '.'; o += s.charAt(i); } return o; }
@@ -212,7 +237,7 @@
       var A = V[E[i][0]], B = V[E[i][1]], zm = (A.z + B.z) / 2, back = zm < 0;
       g.line(A.x, A.y, B.x, B.y, (i === front && accent) ? ACC : (back ? SOFT : INK), back ? '.' : null);
     }
-    for (i = 0; i < 8; i++) g.put(V[i].x, V[i].y, '+', V[i].z < 0 ? SOFT : INK);
+    for (i = 0; i < 8; i++) g.mark(V[i].x, V[i].y, '+', V[i].z < 0 ? SOFT : INK);
   }
 
   var SCENES = {
@@ -225,93 +250,92 @@
       for (j = 0; j < 3; j++) for (i = 0; i < 4; i++) {
         var n = j * 4 + i, x0 = 24 + i * 6, y0 = 2 + j * 5, ph = tt - 0.4 - n * 0.9, st = ph < 0 || tt > 14 ? 0 : Math.min(4, Math.floor(ph * 1.4) + 1);
         g.box(x0, y0, 5, 4, st ? INK : SOFT);
-        if (st) { var chr = '.:+#'.charAt(st - 1), lv = st < 4 ? ACC : INK; for (var xx = 1; xx < 4; xx++) for (var yy = 1; yy < 3; yy++) g.put(x0 + xx, y0 + yy, chr, lv); }
+        if (st) g.fill(x0 + 1, y0 + 1, 3, 2, '.:+#'.charAt(st - 1), st < 4 ? ACC : INK);
       }
     },
     'ondas-de-lora': function (g, t) {
-      var x, y, E = [[12, 9], [35, 9]];
-      for (y = 0; y < ROWS; y++) for (x = 0; x < COLS; x++) {
+      var E = [[12, 9], [35, 9]];
+      g.each(function (x, y) {
         var v = 0, k;
         for (k = 0; k < 2; k++) { var r = dist(x - E[k][0], y - E[k][1]); v += Math.sin(r * 0.62 - t * 3) / (1 + r / 16); }
         var n = 0.5 + v * 0.32;
         if (n > 0.6) g.put(x, y, '.:-=+*#'.charAt(Math.min(6, Math.floor((n - 0.6) / 0.4 * 7))), n > 0.8 ? INK : SOFT);
-      }
+      });
       var p = (t * 0.45) % 1, hx = 12 + 23 * p, xi;
-      for (xi = 14; xi <= 33; xi++) {
-        var ya = 9 - 6 * Math.sin(Math.PI * (xi - 12) / 23), dd = Math.abs(xi - hx);
-        g.put(xi, ya, dd < 3 ? (dd < 1 ? '*' : 'o') : '.', dd < 3 ? ACC : SOFT);
-      }
-      g.put(12, 9, '@', INK); g.put(35, 9, '@', INK);
+      for (xi = 14; xi <= 33; xi += g.s) g.put(xi, 9 - 6 * Math.sin(Math.PI * (xi - 12) / 23), '.', SOFT);
+      g.mark(hx, 9 - 6 * Math.sin(Math.PI * (hx - 12) / 23), '*', ACC);
+      g.mark(12, 9, '@', INK); g.mark(35, 9, '@', INK);
     },
     'modelo-cerezales': function (g, t) {
-      var bld = [[17, 5, 6, 6], [31, 9, 7, 6]], s, x, b, yy;
-      for (s = 0; s < 8; s++) {
-        var y0 = 2 + s * 2, sp = 2.2 + (s % 3) * 0.8;
-        for (x = 0; x < COLS; x++) {
+      var bld = [[17, 5, 6, 6], [31, 9, 7, 6]], s, x, b;
+      for (s = 0; s < 15; s++) {
+        var y0 = 2 + s, sp = 2.2 + (s % 3) * 0.8;
+        for (x = 0; x < COLS; x += g.s) {
           var y = y0, inside = false;
           for (b = 0; b < bld.length; b++) {
             var B = bld[b], cx = B[0] + B[2] / 2, cy = B[1] + B[3] / 2, dy0 = y0 - cy, side = dy0 < 0 ? -1 : 1, sig = B[2] * 0.8 + 2;
             y += side * Math.max(0, B[3] / 2 + 2 - Math.abs(dy0)) * Math.exp(-(x - cx) * (x - cx) / (2 * sig * sig));
-            if (x >= B[0] && x < B[0] + B[2] && Math.round(y) >= B[1] && Math.round(y) < B[1] + B[3]) inside = true;
+            if (x >= B[0] - 0.5 && x < B[0] + B[2] - 0.5 && y >= B[1] - 0.5 && y < B[1] + B[3] - 0.5) inside = true;
           }
           if (inside) continue;
           var ph = (((x - t * sp) % 6) + 6) % 6, c = ph < 3 ? '~' : ph < 4.5 ? '-' : ph < 5.5 ? '=' : ' ';
-          g.put(x, y, c, s === 3 ? ACC : (s % 2 ? SOFT : INK));
+          g.put(x, y, c, s === 6 ? ACC : (s % 2 ? SOFT : INK));
         }
       }
       for (b = 0; b < bld.length; b++) {
-        var Bd = bld[b];
-        for (yy = Bd[1]; yy < Bd[1] + Bd[3]; yy++) { g.put(Bd[0], yy, '[', INK); g.put(Bd[0] + Bd[2] - 1, yy, ']', INK); }
-        for (x = Bd[0] + 1; x < Bd[0] + Bd[2] - 1; x++) { g.put(x, Bd[1], '=', INK); g.put(x, Bd[1] + Bd[3] - 1, '=', INK); }
+        var Bd = bld[b], r = Bd[0] + Bd[2] - 1, bt = Bd[1] + Bd[3] - 1;
+        g.line(Bd[0], Bd[1], Bd[0], bt, INK, '['); g.line(r, Bd[1], r, bt, INK, ']');
+        g.line(Bd[0], Bd[1], r, Bd[1], INK, '='); g.line(Bd[0], bt, r, bt, INK, '=');
       }
     },
     'modelo-curueno-porma': function (g, t) {
       var x, dy, V = [[8, 12], [20, 3], [31, 15], [42, 6]], i;
-      for (x = 0; x < COLS; x++) {
+      for (x = 0; x < COLS; x += g.s) {
         var yc = 3 + x * 0.26;
-        for (dy = -2; dy <= 2; dy++) {
-          var yy = Math.round(yc) + dy, off = Math.abs(yy - yc); if (off > 1.8) continue;
-          g.put(x, yy, (((x + 2 * yy - Math.floor(t * 4)) % 5) + 5) % 5 === 0 ? '-' : '~', off > 1.1 ? SOFT : INK);
+        for (dy = -2; dy <= 2; dy += g.s) {
+          var yy = yc + dy, off = Math.abs(dy); if (off > 1.8) continue;
+          var ph = (((x + 2 * yy - t * 4) % 5) + 5) % 5;
+          g.put(x, yy, ph < 0.6 ? '-' : '~', off > 1.1 ? SOFT : INK);
         }
       }
-      for (i = 0; i < V.length; i++) g.put(V[i][0], V[i][1], ['o', 'O', 'o', '.'][Math.floor((t * 1.4 + i) % 4)], INK);
-      var bc = 3 + 26 * 0.26, r0 = Math.round(bc) - 3;
-      for (i = 0; i <= 6; i++) g.put(26, r0 + i, (i === 0 || i === 6) ? '+' : '|', ACC);
+      for (i = 0; i < V.length; i++) g.mark(V[i][0], V[i][1], ['o', 'O', 'o', '.'][Math.floor((t * 1.4 + i) % 4)], INK);
+      var bc = 3 + 26 * 0.26, r0 = bc - 3;
+      g.line(26, r0, 26, r0 + 6, ACC, '|'); g.mark(26, r0, '+', ACC); g.mark(26, r0 + 6, '+', ACC);
     },
     'estanque-de-piedras': function (g, t) {
-      var S = [[10, 12, 1], [24, 6, 0.8], [37, 12, 0.6]], tt = t % 9, x, y, i;
-      for (y = 0; y < ROWS; y++) for (x = 0; x < COLS; x++) {
+      var S = [[10, 12, 1], [24, 6, 0.8], [37, 12, 0.6]], tt = t % 9, i;
+      g.each(function (x, y) {
         var best = 0, win = -1;
-        for (i = 0; i < 3; i++) {
-          var loc = ((tt - i * 3) % 9 + 9) % 9, age = (loc - 0.5) / 5.5; if (age < 0 || age > 1) continue;
-          var u = (dist(x - S[i][0], y - S[i][1]) - age * 30) / 2.2, v = Math.exp(-u * u) * (1 - age) * S[i][2];
-          if (v > best) { best = v; win = i; }
+        for (var q = 0; q < 3; q++) {
+          var loc = ((tt - q * 3) % 9 + 9) % 9, age = (loc - 0.5) / 5.5; if (age < 0 || age > 1) continue;
+          var u = (dist(x - S[q][0], y - S[q][1]) - age * 30) / 2.2, v = Math.exp(-u * u) * (1 - age) * S[q][2];
+          if (v > best) { best = v; win = q; }
         }
         if (best > 0.1) g.put(x, y, best > 0.75 ? '#' : best > 0.55 ? '*' : best > 0.35 ? '+' : best > 0.2 ? '=' : '-', best < 0.2 ? SOFT : (win === 0 ? ACC : INK));
-      }
+      });
       for (i = 0; i < 3; i++) {
         var l2 = ((tt - i * 3) % 9 + 9) % 9;
-        if (l2 < 0.5) g.put(S[i][0], S[i][1] - (0.5 - l2) * 22, 'o', INK);
-        else if (l2 < 1.6) g.put(S[i][0], S[i][1], '@', i === 0 ? ACC : INK);
-        else g.put(S[i][0], S[i][1], 'o', i === 0 ? ACC : INK);
+        if (l2 < 0.5) g.mark(S[i][0], S[i][1] - (0.5 - l2) * 22, 'o', INK);
+        else if (l2 < 1.6) g.mark(S[i][0], S[i][1], '@', i === 0 ? ACC : INK);
+        else g.mark(S[i][0], S[i][1], 'o', i === 0 ? ACC : INK);
       }
     },
     'campo-de-niveles': function (g, t) {
-      var x, y, a1 = 1 + 0.15 * Math.sin(t * 0.5), a2 = 0.8 + 0.12 * Math.sin(t * 0.37 + 1), N = 7;
-      for (y = 0; y < ROWS; y++) for (x = 0; x < COLS; x++) {
+      var a1 = 1 + 0.15 * Math.sin(t * 0.5), a2 = 0.8 + 0.12 * Math.sin(t * 0.37 + 1), N = 7;
+      g.each(function (x, y) {
         var d1 = dist(x - 17, y - 10), d2 = dist(x - 34, y - 6);
         var F = a1 * Math.exp(-d1 * d1 / (2 * 100)) + a2 * Math.exp(-d2 * d2 / (2 * 40));
         var q = F * N, b = Math.floor(q), fr = q - b;
-        if (b >= 1 && fr < 0.2) g.put(x, y, '.:-=+*#'.charAt(Math.min(6, b - 1)), b === 4 ? ACC : (b > 4 ? INK : SOFT));
-      }
+        if (b >= 1 && fr < 0.12) g.put(x, y, '.:-=+*#'.charAt(Math.min(6, b - 1)), b === 4 ? ACC : (b > 4 ? INK : SOFT));
+      });
     },
     'agente-facturas': function (g, t) {
       var i, tt = t % 13, REF = ['F-214', 'F-215', 'F-219', 'F-223', 'F-230'], AMT = ['1.240,50', '865,00', '3.912,75', '204,30', '12.480,00'], LEN = [8, 10, 6, 9, 7, 10];
-      g.box(3, 1, 14, 16, INK); g.str(5, 3, '=======', INK);
-      for (i = 0; i < 6; i++) g.str(5, 5 + i * 2, new Array(LEN[i] + 1).join('-'), SOFT);
-      var hp = Math.floor((tt * 6) % 6); g.str(20, 8, '---->', ACC); g.put(20 + hp * 0.8, 8, '*', ACC);
+      g.box(3, 1, 14, 16, INK); g.line(5, 3, 11, 3, INK, '=');
+      for (i = 0; i < 6; i++) g.line(5, 5 + i * 2, 4 + LEN[i], 5 + i * 2, SOFT, '-');
+      var hp = (tt * 6) % 6; g.str(20, 8, '---->', ACC); g.mark(20 + hp * 0.8, 8, '*', ACC);
       g.box(28, 2, 19, 14, INK); g.str(30, 3, 'Ref', SOFT); g.str(38, 3, 'Importe', SOFT);
-      for (var x = 29; x < 46; x++) g.put(x, 4, '-', SOFT);
+      g.line(29, 4, 45, 4, SOFT, '-');
       for (i = 0; i < 5; i++) {
         var st = 1.5 + i * 1.7, n = Math.floor((tt - st) * 16); if (n <= 0 || tt > 12) continue;
         var s1 = REF[i].substr(0, Math.min(5, n)), s2 = AMT[i].substr(0, Math.max(0, n - 5)), act = n < 5 + AMT[i].length;
@@ -329,55 +353,71 @@
         g.str(30, 4 + i * 2, '0' + (i + 1) + '.0' + (i + 1), SOFT); g.str(36, 4 + i * 2, '--', SOFT);
         if (v > 0) { var s = fmt(v); g.str(45 - s.length, 4 + i * 2, s, INK); }
       }
-      for (var x = 29; x < 46; x++) g.put(x, 14, '-', SOFT);
+      g.line(29, 14, 45, 14, SOFT, '-');
       if (sum > 0) { var ts = fmt(sum); g.str(45 - ts.length, 15, ts, ACC); }
     },
     'arquiviz': function (g, t) {
       var ph = (t / 10) % 1, al = Math.PI * (1 - ph), sx = 24 + 22 * Math.cos(al), sy = 14 - 11 * Math.sin(al), bx = 14, i;
       cube(g, bx, 10.5, 5, t * 0.25 + 0.6, 0.5, false);
-      for (i = 0; i < COLS; i += 2) g.put(i, 15, '.', SOFT);
-      for (i = 0; i <= 24; i += 2) g.put(24 + 22 * Math.cos(Math.PI * i / 24), 14 - 11 * Math.sin(Math.PI * i / 24), '.', SOFT);
+      for (i = 0; i < COLS; i += 2 * g.s) g.put(i, 15, '.', SOFT);
+      for (i = 0; i <= 24; i += g.s * 2) g.put(24 + 22 * Math.cos(Math.PI * i / 24), 14 - 11 * Math.sin(Math.PI * i / 24), '.', SOFT);
       var side = bx - sx < 0 ? -1 : 1, L = 3 + 14 * Math.pow(1 - Math.sin(al), 1.2), x0 = bx + side * 4;
-      for (i = 0; i <= L; i++) { var xx = x0 + side * i; g.put(xx, 15, '/', INK); if (i % 2) g.put(xx, 16, '/', SOFT); }
-      g.put(sx, sy, 'O', ACC); g.put(sx - 1, sy, '.', ACC); g.put(sx + 1, sy, '.', ACC); g.put(sx, sy - 1, '.', ACC); g.put(sx, sy + 1, '.', ACC);
+      for (i = 0; i <= L; i += g.s) { var xx = x0 + side * i; g.put(xx, 15, '/', INK); g.put(xx, 16, '/', SOFT); }
+      g.mark(sx, sy, 'O', ACC);
+      for (i = 0; i < 8; i++) { var a = i * Math.PI / 4 + t * 0.6; g.put(sx + Math.cos(a) * 1.6, sy + Math.sin(a) * 1.6 / CELL_ASPECT, '.', ACC); }
     }
   };
 
   function art(cv) {
     var name = cv.getAttribute('data-art'), scene = SCENES[name]; if (!scene || cv._jomArt) return null;
     cv._jomArt = true;
-    var ctx = cv.getContext('2d'), W = 0, H = 0, dpr = 1, cw = 0, ch = 0, g = new Grid(), colors = [], font = '';
+    var ctx = cv.getContext('2d'), W = 0, H = 0, dpr = 1, cw = 0, ch = 0, fw = 0, fh = 0, g = new Grid(), colors = [], font = '', fontFine = '';
     var hx = -99, hy = -99, born = 0, started = false, STATIC_T = 3.2;
     function palette() {
       colors = [rgb(css(cv, '--color-soft', '#777')), rgb(css(cv, '--color-ink', '#000')), rgb(css(cv, '--color-accent-line', '#06f'))].map(col);
       font = '400 ' + Math.min(cw / 0.6, ch * 0.9) + 'px ' + monoFont();
+      fontFine = '400 ' + Math.min(fw / 0.6, fh * 0.9) + 'px ' + monoFont();
     }
     function size() {
       var r = cv.getBoundingClientRect(); if (!r.width || !r.height) return;
       dpr = Math.min(2, window.devicePixelRatio || 1); W = r.width; H = r.height; cw = W / COLS; ch = H / ROWS;
+      /* densidad de la rejilla fina: impar para que cada celda caiga exacta */
+      var k = W >= 560 ? 5 : W >= 220 ? 3 : 1;
+      if (k !== g.k) g.resize(k);
+      fw = W / g.w; fh = H / g.h;
       cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       palette(); draw(performance.now());
     }
     function draw(now) {
       if (!W) return;
-      var tt = reduce ? STATIC_T : (started ? (now - born) / 1000 : 0), x, y, i, age = reduce ? 9999 : now - born;
+      var tt = reduce ? STATIC_T : (started ? (now - born) / 1000 : 0), x, y, i, age = reduce ? 9999 : now - born, k = g.k, o = g.o;
       g.clear(); scene(g, tt);
-      ctx.clearRect(0, 0, W, H); ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.clearRect(0, 0, W, H); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       var by = [[], [], []];
-      for (y = 0; y < ROWS; y++) for (x = 0; x < COLS; x++) {
-        i = y * COLS + x; var c = g.c[i]; if (!c) continue;
-        var lv = g.l[i];
-        if (started && age < 700 && age < x * 11 + hash(i) * 160) { c = RAMP.charAt(1 + Math.floor(hash(i + now * 0.01) * 8)); lv = SOFT; }
-        else if (canHover && !reduce && dist(x - hx, y - hy) < 5.5) lv = ACC;
+      for (y = 0; y < g.h; y++) for (x = 0; x < g.w; x++) {
+        i = y * g.w + x; var c = g.c[i]; if (!c) continue;
+        var lv = g.l[i], gx = (x - o) / k, gy = (y - o) / k;
+        if (started && age < 700 && age < gx * 11 + hash(i) * 160) { c = RAMP.charAt(1 + Math.floor(hash(i + now * 0.01) * 8)); lv = SOFT; }
+        else if (canHover && !reduce && dist(gx - hx, gy - hy) < 5.5) lv = ACC;
         by[lv].push(x, y, c);
       }
+      ctx.font = fontFine;
       for (var l = 0; l < 3; l++) {
         if (!by[l].length) continue; ctx.fillStyle = colors[l];
-        for (i = 0; i < by[l].length; i += 3) ctx.fillText(by[l][i + 2], (by[l][i] + 0.5) * cw, (by[l][i + 1] + 0.5) * ch + ch * 0.04);
+        for (i = 0; i < by[l].length; i += 3) ctx.fillText(by[l][i + 2], (by[l][i] + 0.5) * fw, (by[l][i + 1] + 0.5) * fh + fh * 0.04);
+      }
+      /* textos y marcadores a tamaño legible */
+      if (g.lab.length && !(started && age < 700)) {
+        ctx.font = font;
+        for (i = 0; i < g.lab.length; i += 4) {
+          var lx = g.lab[i], ly = g.lab[i + 1], ll = g.lab[i + 3];
+          if (canHover && !reduce && dist(lx - hx, ly - hy) < 5.5) ll = ACC;
+          ctx.fillStyle = colors[ll]; ctx.fillText(g.lab[i + 2], (lx + 0.5) * cw, (ly + 0.5) * ch + ch * 0.04);
+        }
       }
     }
     var it = register({ fps: 12, next: 0, active: false, on: false, draw: draw, onEnter: function () { if (!started) { started = true; born = performance.now(); } } });
-    cv.addEventListener('pointermove', function (e) { if (!canHover || reduce) return; var r = cv.getBoundingClientRect(); hx = (e.clientX - r.left) / r.width * COLS; hy = (e.clientY - r.top) / r.height * ROWS; });
+    cv.addEventListener('pointermove', function (e) { if (!canHover || reduce) return; var r = cv.getBoundingClientRect(); hx = (e.clientX - r.left) / r.width * COLS - 0.5; hy = (e.clientY - r.top) / r.height * ROWS - 0.5; });
     cv.addEventListener('pointerleave', function () { hx = hy = -99; });
     var stopSize = watchSize(cv, size), stopView = watchView(cv, it);
     size();
@@ -387,6 +427,7 @@
     };
     instances.push(api); return api;
   }
+
 
   /* ---------- fondo de la página ---------- */
   function page() {

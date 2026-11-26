@@ -580,8 +580,9 @@ input,textarea,select,[contenteditable],.mail,#mailText{-webkit-user-select:text
   .tools-layout .tool-tile{grid-template-columns:minmax(0,1fr);gap:var(--space-md)}
   .tools-layout .tool-tile .tile-btn,.tools-layout .t-guide{grid-column:1/-1}
   .tools-layout .t-guide{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-lg)}
-  .tools-layout .encargo{position:sticky;top:calc(var(--nav-h) + var(--space-md));border-top:0;padding:0;max-height:calc(100vh - var(--nav-h) - var(--space-xl));max-height:calc(100dvh - var(--nav-h) - var(--space-xl));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--color-paper-2)}
-  .tools-layout .enc-panel{padding:var(--space-xl)}
+  .tools-layout .encargo{position:sticky;top:calc(var(--nav-h) + var(--space-md));border-top:0;padding:0;max-height:calc(100vh - var(--nav-h) - var(--space-xl));max-height:calc(100dvh - var(--nav-h) - var(--space-xl));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  .tools-layout .enc-panel{padding:0 0 var(--space-xl)}
+  .page-head-row .btn{display:none}
   .tools-layout .enc-head{margin-bottom:var(--space-lg)}
   .tools-layout .enc-form{grid-template-columns:minmax(0,1fr);max-width:none}
   .tools-layout .enc-head .lead{font-size:var(--text-md)}
