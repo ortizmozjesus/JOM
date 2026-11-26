@@ -365,6 +365,22 @@
       for (i = 0; i <= L; i += g.s) { var xx = x0 + side * i; g.put(xx, 15, '/', INK); g.put(xx, 16, '/', SOFT); }
       g.mark(sx, sy, 'O', ACC);
       for (i = 0; i < 8; i++) { var a = i * Math.PI / 4 + t * 0.6; g.put(sx + Math.cos(a) * 1.6, sy + Math.sin(a) * 1.6 / CELL_ASPECT, '.', ACC); }
+    },
+    /* JOM Code: ventana con proyectos a la izquierda y un chat que se escribe solo */
+    'jom-code': function (g, t) {
+      var tt = t % 12, i, PRO = [6, 8, 5, 7], active = Math.floor(t / 12) % 4;
+      g.box(2, 1, 44, 16, INK); g.str(4, 2, 'JOM', INK); g.str(8, 2, 'Code', SOFT);
+      g.line(3, 3, 44, 3, SOFT, '-'); g.line(14, 4, 14, 15, SOFT, '|');
+      for (i = 0; i < 4; i++) g.line(4, 5 + i * 2, 3 + PRO[i], 5 + i * 2, i === active ? ACC : SOFT, i === active ? '=' : '-');
+      var Q = '> hola', A = ['Leo la carpeta.', 'Cambio dos archivos.', 'Listo.'];
+      var nq = Math.floor(clamp((tt - 0.4) * 10, 0, Q.length));
+      if (nq) g.str(43 - Q.length, 5, Q.substr(0, nq), INK);
+      if (tt > 1.6) g.str(17, 7, 'Read  ./', ACC);
+      for (i = 0; i < A.length; i++) {
+        var st = 2.4 + i * 2.6, n = Math.floor((tt - st) * 14); if (n <= 0 || tt > 11.4) continue;
+        g.str(17, 9 + i * 2, A[i].substr(0, n), i === A.length - 1 ? INK : SOFT);
+        if (n < A[i].length && Math.floor(t * 3) % 2) g.mark(17 + n, 9 + i * 2, '#', ACC);
+      }
     }
   };
 
