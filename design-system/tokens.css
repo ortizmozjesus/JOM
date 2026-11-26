@@ -1,31 +1,13 @@
-/* Hallmark · JOM Design System · tokens canónicos · v1.0 (2 nov 2026)
+/* JOM Design System · tokens canónicos · v2.0 (dos modos: Arquitectura y Software)
  * Origen: assets/css/studio.css + assets/css/motion.css (cascada final).
- * Uso: <link rel="stylesheet" href="tokens.css"> y programa SOLO con estas variables.
+ * Uso: <link rel="stylesheet" href="tokens.css">, <html data-mode="arquitectura|software"> y programa SOLO con estas variables.
  * Reglas: ver DESIGN.md. Nunca colores, fuentes, espacios ni duraciones sueltas. */
 :root {
-  color-scheme: light;
-
-  /* ---------- color (OKLCH; hex aproximado entre paréntesis) ---------- */
-  --color-paper:    oklch(97.2% 0.006 215);  /* fondo base            (#f1f7f8) */
-  --color-paper-2:  oklch(94%   0.009 215);  /* bandas, paneles       (#e5edef) */
-  --color-paper-3:  oklch(90.5% 0.011 215);  /* hover de superficies  (#d8e2e4) */
-  --color-paper-hi: oklch(99%   0.004 215);  /* panel elevado         (#f9fcfd) */
-  --color-ink:      oklch(16%   0.032 250);  /* texto y trazo         (#030e1a) */
-  --color-ink-2:    oklch(34%   0.022 245);  /* texto secundario      (#2f3943) */
-  --color-muted:    oklch(41%   0.020 240);  /* metadatos, etiquetas  (#414c54) */
-  --color-text: #4f5a62;   /* gris del texto corrido (6.9:1 sobre el papel) */
-  --color-soft: #606b72;   /* gris claro: subtítulos y etiquetas (5.3:1) */
-  --color-rule:     oklch(84%   0.010 225);  /* bordes de controles   (#c4cccf) */
-  --color-accent:   #ff2800;                  /* rojo Ferrari (hex canónico) */
-  --color-accent-ink: var(--color-ink);      /* texto sobre el acento: tinta, 4.9:1 */
-  --color-focus:    #b31b00;                  /* rojo oscuro: foco y texto rojo */
-  --color-error:    oklch(52%   0.190 27);
-  --color-success:  oklch(50%   0.120 150);
-  --color-mask:     oklch(12%   0.030 250);  /* fondos oscuros (carátula, visor) */
-  --color-dot:  color-mix(in oklab, var(--color-ink) 20%, transparent);
-  --color-mark: color-mix(in oklab, var(--color-ink) 72%, transparent);
+  /* el color vive en los dos bloques [data-mode] de más abajo */
+  --color-difference: #ffffff;  /* nombre de la carátula con mix-blend-mode: difference */
 
   /* ---------- tipografía ---------- */
+  --font-mono:    ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;   /* campo y escenas ASCII */
   --font-display: "Highland Gothic", ui-sans-serif, system-ui, sans-serif;            /* un solo peso: 400 */
   --font-body:    "Highland Gothic", ui-sans-serif, system-ui, sans-serif;   /* 300 400 700 */
   --tracking-display: -0.03em;
@@ -71,16 +53,48 @@
   --spring: linear(0.0, 0.0212, 0.0733, 0.1434, 0.2222, 0.3034, 0.3831, 0.4586, 0.5284, 0.5918, 0.6487, 0.699, 0.7433, 0.7818, 0.8151, 0.8438, 0.8684, 0.8894, 0.9073, 0.9224, 0.9351, 0.9459, 0.9549, 0.9625, 0.9689, 0.9742, 0.9786, 0.9823, 0.9854, 0.9879, 0.99, 0.9918, 0.9932, 0.9944, 0.9954, 0.9962, 0.9969, 0.9974, 0.9979, 0.9983, 0.9986, 0.9988, 0.9991, 0.9992, 1);
   --spring-bd: 750ms;
   --spring-b: linear(0.0, 0.0249, 0.0877, 0.1733, 0.2706, 0.3713, 0.4696, 0.5616, 0.645, 0.7187, 0.7822, 0.8358, 0.8801, 0.9161, 0.9445, 0.9666, 0.9832, 0.9954, 1.0039, 1.0096, 1.013, 1.0147, 1.0152, 1.0148, 1.0138, 1.0125, 1.0111, 1.0095, 1.008, 1.0066, 1.0054, 1.0043, 1.0033, 1.0025, 1.0018, 1.0013, 1.0008, 1.0005, 1.0003, 1.0001, 0.9999, 0.9999, 0.9998, 0.9998, 1);
+  --field-reading: .3;       /* intensidad del campo ASCII bajo texto: baja al leer, sube en reposo */
   --stagger: 70ms;           /* entre elementos de un grupo: 30–90 ms */
 
   /* ---------- capas ---------- */
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
 }
 
+/* ---------- los dos modos: <html data-mode="..."> (y también una mitad de la carátula) ---------- */
+[data-mode="arquitectura"] {
+  color-scheme: light;
+  --color-paper:#ffffff;  --color-paper-2:#f4f6f8;  --color-paper-3:#e9edf1;  --color-paper-hi:#ffffff;
+  --color-ink:#0a0a0b;    --color-ink-2:#2a2d31;    --color-muted:#4a5057;
+  --color-text:#454a50;   --color-soft:#5d646b;     --color-rule:#d6dbe0;
+  --color-accent:#8fd0ff;        /* azul claro: SOLO rellenos */
+  --color-accent-ink:#0a0a0b;    /* texto sobre el relleno */
+  --color-accent-line:#2f95dc;   /* líneas, subrayados y glifos de acento (3,3:1) */
+  --color-focus:#1672b8;         /* foco y texto azul (5,1:1) */
+  --color-inverse:#0a0a0b; --color-on-inverse:#ffffff;
+  --color-mask:#0a0a0b;
+  --heat-0:#ffffff; --heat-1:#dfe5ea; --heat-2:#b9e0fb; --heat-3:#8fd0ff; --heat-4:#2f95dc;   /* gradiente térmico del ASCII */
+}
+[data-mode="software"] {
+  color-scheme: dark;
+  --color-paper:#0a0a0b;  --color-paper-2:#121213;  --color-paper-3:#1b1b1d;  --color-paper-hi:#161617;
+  --color-ink:#f2efe9;    --color-ink-2:#d2cfc9;    --color-muted:#9a9791;
+  --color-text:#aeaba5;   --color-soft:#8f8c86;     --color-rule:#2b2b2e;
+  --color-accent:#ff5a1f;        /* flame orange */
+  --color-accent-ink:#0a0a0b;    /* texto sobre naranja: negro (6,3:1), nunca blanco */
+  --color-accent-line:#ff5a1f;
+  --color-focus:#ff7d4d;
+  --color-inverse:#161617; --color-on-inverse:#f2efe9;
+  --color-mask:#050505;
+  --heat-0:#0a0a0b; --heat-1:#2a2a2d; --heat-2:#6b2a12; --heat-3:#ff5a1f; --heat-4:#ffe1c4;
+}
+/* comunes a los dos modos */
+:root, [data-mode] { --color-dot:color-mix(in oklab, var(--color-ink) 20%, transparent); --color-mark:color-mix(in oklab, var(--color-ink) 72%, transparent); --color-error:#d92d20; --color-success:#1a7f4b; }
+
 /* reglas globales que acompañan a los tokens */
 *, *::before, *::after { box-sizing: border-box; }
 html, body { overflow-x: clip; }
-body { background: var(--color-paper); color: var(--color-ink); font: var(--text-md)/var(--leading-body) var(--font-body); -webkit-font-smoothing: antialiased; caret-color: var(--color-accent); }
+html { background: var(--color-paper); }
+body { background: transparent; color: var(--color-ink); font: var(--text-md)/var(--leading-body) var(--font-body); -webkit-font-smoothing: antialiased; caret-color: var(--color-accent-line); }
 ::selection { background: color-mix(in oklab, var(--color-accent) 22%, transparent); color: var(--color-ink); }
 html { scrollbar-color: var(--color-muted) var(--color-paper); }
 :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
