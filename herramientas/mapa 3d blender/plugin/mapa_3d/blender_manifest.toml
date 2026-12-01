@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "mapa_3d"
-version = "1.0.0"
+version = "1.2.0"
 name = "Mapa 3D"
 tagline = "Terreno y ciudad reales a partir de unas coordenadas"
 maintainer = "Jesús Ortiz Muñoz"

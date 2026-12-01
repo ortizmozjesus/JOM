@@ -6,8 +6,8 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector, noise
-from mathutils.geometry import tessellate_polygon
 
+from . import cubierta, fachada
 from .fuentes import Malla
 from .geo import mercator
 
@@ -79,17 +79,12 @@ def _poner_uv(me, d):
     me.uv_layers.new(name="Orto").data.foreach_set("uv", uv.astype(np.float32).ravel())
 
 
-def terreno(d, col, img, z0):
-    """Cuadrícula exacta del ámbito al paso nativo del relieve."""
-    n = max(2, int(round(d["lado"] / d["paso"]))) + 1
-    m = d["lado"] / 2
-    s = np.linspace(-m, m, n)
-    X, Y = np.meshgrid(s, s)
-    Z = d["mdt"].muestra(X + d["e"], Y + d["n"]) - z0
+def _rejilla(nombre, X, Y, Z):
+    n = X.shape[0]
     v = np.stack([X, Y, Z], -1).reshape(-1, 3).astype(np.float32)
     i = np.arange(n * n, dtype=np.int32).reshape(n, n)
     c = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4)
-    me = bpy.data.meshes.new("Terreno")
+    me = bpy.data.meshes.new(nombre)
     me.vertices.add(len(v))
     me.vertices.foreach_set("co", v.ravel())
     me.loops.add(c.size)
@@ -98,44 +93,82 @@ def terreno(d, col, img, z0):
     me.polygons.foreach_set("loop_start", np.arange(0, c.size, 4, dtype=np.int32))
     me.update(calc_edges=True)
     me.polygons.foreach_set("use_smooth", np.ones(len(c), bool))
+    return me
+
+
+def _roca(mat, img):
+    """En las paredes la ortofoto se estira: ahí se funde con roca procedural de estratos."""
+    if not img:
+        return
+    nt = mat.node_tree
+    N, L = nt.nodes.new, nt.links.new
+    b = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    tex = next(n for n in nt.nodes if n.type == "TEX_IMAGE")
+    geo, sep, mr = N("ShaderNodeNewGeometry"), N("ShaderNodeSeparateXYZ"), N("ShaderNodeMapRange")
+    L(geo.outputs["Normal"], sep.inputs[0])
+    L(sep.outputs["Z"], mr.inputs["Value"])
+    mr.inputs["From Min"].default_value, mr.inputs["From Max"].default_value = 0.68, 0.38
+    mr.inputs["To Min"].default_value, mr.inputs["To Max"].default_value = 0.0, 0.6
+    mp = N("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (0.05, 0.05, 0.22)
+    L(geo.outputs["Position"], mp.inputs["Vector"])
+    nz = N("ShaderNodeTexNoise")
+    nz.inputs["Scale"].default_value, nz.inputs["Detail"].default_value, nz.inputs["Roughness"].default_value = 1.0, 9.0, 0.65
+    L(mp.outputs[0], nz.inputs["Vector"])
+    ra = N("ShaderNodeValToRGB")
+    ra.color_ramp.elements[0].position, ra.color_ramp.elements[0].color = 0.32, (0.10, 0.085, 0.06, 1)
+    ra.color_ramp.elements[1].position, ra.color_ramp.elements[1].color = 0.68, (0.46, 0.40, 0.31, 1)
+    L(nz.outputs[0], ra.inputs[0])
+    mx = N("ShaderNodeMix")
+    mx.data_type = "RGBA"
+    L(mr.outputs[0], mx.inputs[0])
+    L(tex.outputs["Color"], mx.inputs[6])
+    L(ra.outputs[0], mx.inputs[7])
+    L(mx.outputs[2], b.inputs["Base Color"])
+    for k, n in enumerate((geo, sep, mr, mp, nz, ra, mx)):
+        n.location = (-1100 + 150 * k, -260 if k < 6 else 120)
+
+
+def terreno(d, col, img, z0):
+    """Superficie curva (cúbica) por los puntos del relieve, con malla más fina que el dato si el ámbito es pequeño."""
+    paso = d["paso"] if d["lado"] > 1200 else min(d["paso"], 2.5)
+    n = max(2, int(round(d["lado"] / paso))) + 1
+    m = d["lado"] / 2
+    s = np.linspace(-m, m, n)
+    X, Y = np.meshgrid(s, s)
+    Z = d["mdt"].cubica(X + d["e"], Y + d["n"]) - z0
+    me = _rejilla("Terreno", X, Y, Z)
     _poner_uv(me, d)
-    me.materials.append(_mat("Mapa 3D · Ortofoto", img, (0.35, 0.33, 0.28)))
-    return _objeto(me, col)
+    mat = _mat("Mapa 3D · Ortofoto", img, (0.35, 0.33, 0.28))
+    _roca(mat, img)
+    me.materials.append(mat)
+    ob = _objeto(me, col)
+    # peana: faldón recto que cierra los bordes
+    fondo = float(Z.min()) - max(6.0, d["lado"] * 0.015)
+    borde = [(X[0, i], Y[0, i], Z[0, i]) for i in range(n)] + [(X[j, -1], Y[j, -1], Z[j, -1]) for j in range(1, n)] \
+        + [(X[-1, i], Y[-1, i], Z[-1, i]) for i in range(n - 2, -1, -1)] + [(X[j, 0], Y[j, 0], Z[j, 0]) for j in range(n - 2, 0, -1)]
+    k = len(borde)
+    pe = bpy.data.meshes.new("Peana")
+    pe.from_pydata([tuple(map(float, p)) for p in borde] + [(float(p[0]), float(p[1]), fondo) for p in borde], [],
+                   [(k + i, k + (i + 1) % k, (i + 1) % k, i) for i in range(k)])
+    pe.materials.append(_mat("Mapa 3D · Peana", None, (0.55, 0.53, 0.50), 0.95))
+    _objeto(pe, col)
+    return ob
 
 
-def _dentro_poli(px, py, anillos):
-    ok = np.zeros(px.shape, bool)
-    for a in anillos:
-        x, y = a[:, 0], a[:, 1]
-        xj, yj = np.roll(x, 1), np.roll(y, 1)
-        for k in range(len(a)):
-            if y[k] != yj[k]:
-                ok ^= ((y[k] > py) != (yj[k] > py)) & (px < (xj[k] - x[k]) * (py - y[k]) / (yj[k] - y[k]) + x[k])
-    return ok
+_dentro_poli = cubierta.dentro_poli
 
 
-def _altura(b, nd, mdt, suelo, mds=None):
-    """Altura medida con LiDAR; si no hay dato, la de OSM o la de las plantas. None = no es un volumen."""
+def _altura(b, cel, suelo):
+    """Altura sobre el suelo. None = no es un volumen (patio, ruina, piscina)."""
     if b["h"]:
         return b["h"]
     pl = b["plantas"]
-    if nd is not None:
-        a = b["anillos"][0]
-        H, W = nd.v.shape
-        i0, i1 = np.clip(((np.array([a[:, 0].min(), a[:, 0].max()]) - nd.x0) / nd.c).astype(int), 0, W - 1)
-        j0, j1 = np.clip((H - (np.array([a[:, 1].max(), a[:, 1].min()]) - nd.y0) / nd.c).astype(int), 0, H - 1)
-        X, Y = np.meshgrid(nd.x0 + (np.arange(i0, i1 + 1) + 0.5) * nd.c, nd.y0 + (H - np.arange(j0, j1 + 1) - 0.5) * nd.c)
-        dentro = _dentro_poli(X, Y, b["anillos"])
-        val = nd.v[j0:j1 + 1, i0:i1 + 1][dentro] if dentro.any() else np.array([float(nd.muestra(*a.mean(0)))])
+    if cel is not None:
+        _, _, z, val = cel
+        alto = val > 1.5
         # con menos de un tercio de celdas construidas es patio o ruina, no volumen
-        alto, h = val > 1.5, 0.0
-        if alto.mean() >= 0.34:
-            # cota de cubierta = relieve + altura, celda a celda: en un cortado el suelo cambia bajo el edificio
-            px, py = (X[dentro], Y[dentro]) if dentro.any() else a.mean(0)[:, None]
-            z = mdt.muestra(px, py) + val
-            if mds is not None:
-                z = np.minimum(z, mds.muestra(px, py) + 1.5)
-            h = float(np.median(z[alto])) - suelo
+        h = float(np.median(z[alto])) - suelo if alto.mean() >= 0.34 else 0.0
         if pl == 0:
             return h if h >= 2.2 else None
         if h >= max(2.0, pl * 1.8):
@@ -143,50 +176,141 @@ def _altura(b, nd, mdt, suelo, mds=None):
     return pl * 3.2 if pl > 0 else None
 
 
+def _teja(d, img):
+    """Función que dice si los puntos dados caen sobre teja (color de la ortofoto)."""
+    if img is None or d.get("uv"):
+        return lambda cel: False
+    c = img.copy()
+    n = min(2048, img.size[0])
+    c.scale(n, n)
+    px = np.empty(n * n * 4, np.float32)
+    c.pixels.foreach_get(px)
+    bpy.data.images.remove(c)
+    px = px.reshape(n, n, 4)[..., :3]
+
+    def f(cel):
+        if cel is None:
+            return False
+        i = np.clip(((cel[0] / d["lado"] + 0.5) * n).astype(int), 0, n - 1)
+        j = np.clip(((cel[1] / d["lado"] + 0.5) * n).astype(int), 0, n - 1)
+        r, g, b = np.median(px[j, i], axis=0)
+        return bool(r > g * 1.07 and g > b * 1.0 and r > b * 1.15)
+    return f
+
+
+PRETIL, GRUESO = 0.9, 0.25
+
+
 def edificios(d, col, img, z0):
     verts, caras, mats, ids = [], [], [], []
-    nd, mdt, total = d.get("ndsm"), d["mdt"], 0
-    for k, b in enumerate(d["edificios"]):
+    uvf, colf = [], []                        # por esquina: UV y color de fachada
+    nd, mdt, mds = d.get("ndsm"), d["mdt"], d.get("mds")
+    con = d.get("estilo", "BLANCO") == "COLOR"
+    datos, tipos = [], {}
+    for b in d["edificios"]:
         ext = b["anillos"][0]
-        zt = mdt.muestra(ext[:, 0], ext[:, 1]) - z0
+        zt = mdt.muestra(ext[:, 0], ext[:, 1])
         suelo = float(np.median(zt))
-        h = _altura(b, nd, mdt, suelo + z0, d.get("mds"))
+        cel = cubierta.celdas(b["anillos"], nd, mdt, mds) if nd is not None else None
+        h = _altura(b, cel, suelo)
+        b["sin_volumen"] = not h
+        datos.append((float(zt.min()), suelo, h, cel))
+    vistos = 0
+    if con:
+        colores, vistos = fachada.paleta(d)
+    parcela, celda = fachada.plano_parcelas(d, _dentro_poli)
+
+    es_teja = _teja(d, img)
+
+    def cara(idx, mat, k, uv=None, c=None):
+        caras.append(idx)
+        mats.append(mat)
+        ids.append(k)
+        uvf.extend(uv or [(0.0, 0.0)] * len(idx))
+        colf.extend([c or (1.0, 1.0, 1.0, 0.0)] * len(idx))
+
+    def quad(p, mat, k, uv=None, c=None):
+        i = len(verts)
+        verts.extend(p)
+        cara([i + j for j in range(len(p))], mat, k, uv, c)
+
+    for k, b in enumerate(d["edificios"]):
+        zmin, suelo, h, cel = datos[k]
         if not h:
             continue
-        base, techo = float(zt.min()) - 0.4, suelo + h
+        loc = [a - (d["e"], d["n"]) for a in b["anillos"]]
+        base, techo = zmin - 0.4, suelo + h
         if b.get("base"):
             base = suelo + b["base"]
-        loc = [a - (d["e"], d["n"]) for a in b["anillos"]]
-        tri = tessellate_polygon([[Vector((p[0], p[1], 0)) for p in a] for a in loc])
-        if not tri:
+        # cubierta
+        pts = None
+        if b.get("forma"):
+            F = cubierta.forma_osm(loc, techo, b)
+        else:
+            util = None
+            if cel is not None and not b["h"]:
+                px, py, z, val = cel
+                ok = (val > 1.5) & (z - suelo > h * 0.45)
+                if ok.sum() >= 6 and abs(float(np.median(z[ok])) - techo) < 3:
+                    util = (px[ok] - d["e"], py[ok] - d["n"], z[ok])
+            F = cubierta.forma(loc, techo, util, es_teja(util))
+        if F.tipo != "plana":
+            pts = cubierta.malla(loc, F, max(suelo + 2.2, base + 2.2))
+        if pts is None:
+            F = cubierta.Forma("plana", lambda x, y, t=techo: np.full(np.shape(x), t), [])
+            pts = cubierta.malla(loc, F, techo)
+        if pts is None:
             continue
-        ini, todos = len(verts), np.concatenate(loc)
-        t = len(todos)
-        arriba = [(float(x), float(y), techo) for x, y in todos]
-        verts += arriba                       # cubierta
-        for q in tri:
-            p = todos[list(q)]
-            ar = (p[1, 0] - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[1, 1] - p[0, 1]) * (p[2, 0] - p[0, 0])
-            if abs(ar) > 1e-6:
-                caras.append([ini + i for i in (q if ar > 0 else q[::-1])])
-                mats.append(1)
-                ids.append(k)
-        verts += arriba                       # fachada, con vértices propios
-        verts += [(x, y, base) for x, y, _ in arriba]
-        off, acum = ini + t, 0
-        for r, a in enumerate(loc):
-            m, x, y = len(a), a[:, 0], a[:, 1]
-            area = float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
-            directo = (area > 0) == (r == 0)  # exterior antihorario, huecos horarios
-            for i in range(m):
-                p, q = acum + i, acum + (i + 1) % m
-                if not directo:
-                    p, q = q, p
-                caras.append([off + t + p, off + t + q, off + q, off + p])
-                mats.append(0)
-                ids.append(k)
-            acum += m
-        total += 1
+        tipos[F.tipo] = tipos.get(F.tipo, 0) + 1
+        V, T, lados, saltos = pts
+        V = V - (0.0, 0.0, z0)
+        ini = len(verts)
+        verts.extend([tuple(map(float, p)) for p in V])
+        for t in T:
+            p = V[list(t)]
+            if abs((p[1, 0] - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[1, 1] - p[0, 1]) * (p[2, 0] - p[0, 0])) > 1e-5:
+                cara([ini + i for i in t], 1, k)
+        # fachadas
+        alero = float(min(V[i, 2] for l in lados for i in l))
+        b0, s0 = base - z0, suelo - z0
+        filas = fachada.plantas(b["plantas"], alero - s0) if con else 0
+        alto = (alero - s0) / filas if filas else 3.2
+        c0 = tuple(float(x) for x in colores[k]) if con else (0.8, 0.8, 0.8)
+        ciego = tuple(0.5 * x + 0.5 * y for x, y in zip(c0, (0.42, 0.38, 0.33)))
+        u0 = 64.0 * fachada.semilla(b.get("ref") or k)
+        pretil = F.tipo == "plana" and b["plantas"] > 0 and h > 2.5 and abs(cubierta.area(loc[0])) > 30
+        for p, q, za, zb in saltos:
+            quad([(float(p[0]), float(p[1]), za - z0), (float(q[0]), float(q[1]), za - z0), (float(q[0]), float(q[1]), zb - z0), (float(p[0]), float(p[1]), zb - z0)], 0, k, None, (*c0, 0.0))
+        for i, j in lados:
+            p, q = V[i], V[j]
+            dx, dy = q[0] - p[0], q[1] - p[1]
+            largo = math.hypot(dx, dy)
+            if largo < 1e-4:
+                continue
+            nx, ny = dy / largo, -dx / largo  # normal hacia fuera
+            s = celda + 0.35
+            fuera = parcela((p[0] + q[0]) / 2 + nx * s + d["e"], (p[1] + q[1]) / 2 + ny * s + d["n"])
+            medianera = fuera >= 0 and fuera != b["num"]
+            propio = fuera == b["num"]
+            abre = 1.0 if filas and largo >= 1.8 and not medianera else 0.0
+            cc = (*(ciego if medianera else c0), abre)
+            vanos = min(60, max(1, int(round(largo / 3.0))))
+            sube = PRETIL if pretil and not propio and largo > 0.6 else 0.0
+            v0, v1 = (b0 - s0) / alto, (alero - s0) / alto
+            P = lambda a, zz: (float(a[0]), float(a[1]), float(zz))
+            quad([P(p, b0), P(q, b0), P(q, alero), P(p, alero)], 0, k, [(u0, v0), (u0 + vanos, v0), (u0 + vanos, v1), (u0, v1)], cc)
+            lz = (*cc[:3], 0.0)               # por encima del alero no hay huecos
+            tp, tq = p[2] + sube, q[2] + sube
+            if tp - alero > 0.02 and tq - alero > 0.02:
+                quad([P(p, alero), P(q, alero), P(q, tq), P(p, tp)], 0, k, None, lz)
+            elif tq - alero > 0.02:
+                quad([P(p, alero), P(q, alero), P(q, tq)], 0, k, None, lz)
+            elif tp - alero > 0.02:
+                quad([P(p, alero), P(q, alero), P(p, tp)], 0, k, None, lz)
+            if sube:
+                pi, qi = p - (nx * GRUESO, ny * GRUESO, 0), q - (nx * GRUESO, ny * GRUESO, 0)
+                quad([P(p, tp), P(q, tq), P(qi, tq), P(pi, tp)], 0, k, None, lz)
+                quad([P(qi, q[2]), P(pi, p[2]), P(pi, tp), P(qi, tq)], 0, k, None, lz)
     if not caras:
         return None
     me = bpy.data.meshes.new("Edificios")
@@ -194,11 +318,22 @@ def edificios(d, col, img, z0):
     me.polygons.foreach_set("material_index", np.array(mats, np.int32))
     me.attributes.new("edificio", "INT", "FACE").data.foreach_set("value", np.array(ids, np.int32))
     _poner_uv(me, d)
-    me.materials.append(_mat("Mapa 3D · Fachada", None, (0.60, 0.565, 0.51), 0.9))
-    me.materials.append(_mat("Mapa 3D · Cubierta", img, (0.55, 0.5, 0.45)))
+    if con:
+        me.uv_layers.new(name="Fachada").data.foreach_set("uv", np.array(uvf, np.float32).ravel())
+        me.color_attributes.new("FachadaColor", "FLOAT_COLOR", "CORNER").data.foreach_set("color", np.array(colf, np.float32).ravel())
+        me.uv_layers["Orto"].active_render = True
+        me.uv_layers.active = me.uv_layers["Orto"]
+        me.materials.append(fachada.material())
+        me.materials.append(_mat("Mapa 3D · Cubierta", img, (0.55, 0.5, 0.45)))
+    else:
+        me.materials.append(_mat("Mapa 3D · Blanco", None, (0.62, 0.61, 0.59), 0.85))
+        me.materials.append(_mat("Mapa 3D · Blanco cubierta", None, (0.62, 0.61, 0.59), 0.85))
     me.update()
     ob = _objeto(me, col)
-    ob["volumenes"] = total
+    ob["volumenes"] = len(set(ids))
+    ob["inclinadas"] = sum(v for t, v in tipos.items() if t != "plana")
+    ob["cubiertas"] = ", ".join("%s %d" % x for x in sorted(tipos.items()))
+    ob["fachadas_con_foto"] = vistos
     return ob
 
 
@@ -280,7 +415,7 @@ def arboles(d, col, z0):
     if len(a):
         # en un cortado el LiDAR confunde la altura del talud con un árbol
         alr = [d["mdt"].muestra(a[:, 0] + i, a[:, 1] + j) for i, j in ((6, 0), (-6, 0), (0, 6), (0, -6))]
-        a = a[np.ptp(alr, axis=0) < np.where(a[:, 2] > 8, 9.0, 14.0)]
+        a = a[np.ptp(alr, axis=0) < np.where(a[:, 2] > 15, 5.0, np.where(a[:, 2] > 8, 9.0, 14.0))]
     if not len(a):
         return None
     z = d["mdt"].muestra(a[:, 0], a[:, 1]) - z0 - 0.1
@@ -319,6 +454,10 @@ def construir(d, escena):
     r = "Terreno %d m" % d["lado"]
     if e:
         r += " · %d volúmenes" % e["volumenes"]
+        if e["inclinadas"]:
+            r += " · %d cubiertas con forma" % e["inclinadas"]
+        if e["fachadas_con_foto"]:
+            r += " · %d fachadas con color real" % e["fachadas_con_foto"]
     if a:
         r += " · %d árboles" % len(a.data.vertices)
     col["resumen"] = r + " · cota %.1f m" % z0

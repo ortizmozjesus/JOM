@@ -10,7 +10,7 @@ import bpy
 import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
-from mathutils import Vector
+from mathutils import Euler, Vector
 
 from . import fuentes, geo, lugar, malla
 
@@ -18,11 +18,15 @@ CON_MALLA = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 
 
 class Ajustes(bpy.types.PropertyGroup):
-    lugar: StringProperty(name="Lugar", description="Coordenadas o enlace de Google Maps o Google Earth", default="36.7407, -5.1660")
+    lugar: StringProperty(name="Lugar", description="Coordenadas, enlace de Google Maps o Earth, o una dirección", default="")
     lado: IntProperty(name="Lado", description="Lado del cuadrado que se importa", default=500, min=50, max=4000, step=50, subtype="DISTANCE")
     px: EnumProperty(name="Ortofoto", items=[("2048", "2048 px", ""), ("4096", "4096 px", "")], default="4096")
     edif: BoolProperty(name="Edificios", default=True)
     veg: BoolProperty(name="Arbolado", default=True)
+    estilo: EnumProperty(name="Edificios", items=[
+        ("BLANCO", "Edificios en blanco", "Maqueta blanca con su forma y su cubierta"),
+        ("COLOR", "Edificios con color y huecos", "Color de la foto del Catastro y huecos según las plantas")], default="BLANCO")
+    fotos: IntProperty(name="Fotos del Catastro", description="Parcelas cercanas al centro de las que se toma el color real (unos 0,3 MB cada una). Las demás toman el de sus vecinas", default=120, min=0, max=600)
     fuente: EnumProperty(name="Datos", items=[
         ("AUTO", "Automático", "IGN en España; datos mundiales en el resto"),
         ("ES", "España · IGN y Catastro", ""), ("MUNDO", "Mundo · Sentinel-2 y OSM", "")], default="AUTO")
@@ -44,9 +48,9 @@ def _cache():
         return os.path.join(tempfile.gettempdir(), "mapa_3d_blender")
 
 
-def importar(escena, lat, lon, lado=500, px=4096, edif=True, veg=True, fuente="AUTO", aviso=lambda t: None):
+def importar(escena, lat, lon, lado=500, px=4096, edif=True, veg=True, fuente="AUTO", aviso=lambda t: None, estilo="BLANCO", fotos=120):
     """Importación directa, sin interfaz (scripts)."""
-    d = fuentes.descargar(fuentes.Red(_cache(), aviso), lat, lon, lado, px, edif, veg, fuente)
+    d = fuentes.descargar(fuentes.Red(_cache(), aviso), lat, lon, lado, px, edif, veg, fuente, estilo, fotos)
     return malla.construir(d, escena), d
 
 
@@ -65,7 +69,7 @@ class MAPA3D_OT_importar(bpy.types.Operator):
 
     def _ajustes(self, context):
         a = context.scene.mapa3d
-        return a.lugar, (a.lado, int(a.px), a.edif, a.veg, a.fuente)
+        return a.lugar, (a.lado, int(a.px), a.edif, a.veg, a.fuente, a.estilo, a.fotos)
 
     def invoke(self, context, event):
         # el hilo no toca el operador (Blender puede liberarlo): comparte solo este diccionario
@@ -118,18 +122,73 @@ class MAPA3D_OT_importar(bpy.types.Operator):
     def _montar(self, context, d):
         if context.scene.mapa3d.reemplazar:
             for v in mapas():
+                datos = {o.data for o in v.objects if o.data}
                 for o in list(v.objects):
                     bpy.data.objects.remove(o)
                 bpy.data.collections.remove(v)
+                for x in datos:
+                    if x.users == 0:
+                        (bpy.data.meshes if isinstance(x, bpy.types.Mesh) else bpy.data.lights).remove(x)
+                for grupo in (bpy.data.materials, bpy.data.images, bpy.data.node_groups):
+                    for x in [x for x in grupo if x.users == 0 and x.name.startswith("Mapa 3D")]:
+                        grupo.remove(x)
         c = malla.construir(d, context.scene)
-        for area in (context.screen.areas if context.screen else []):
-            if area.type == "VIEW_3D":
-                s = area.spaces.active
-                s.clip_end = max(s.clip_end, d["lado"] * 12)
+        # el cubo de fábrica queda enterrado en el terreno
+        cubo = bpy.data.objects.get("Cube")
+        if cubo and len(bpy.data.objects) > 3 and cubo.location.length < 1e-6 and len(cubo.data.vertices) == 8 and not cubo.modifiers:
+            cubo.hide_set(True)
+            cubo.hide_render = True
+        ver_bien(context, d["lado"])
         for t in d["avisos"]:
             self.report({"WARNING"}, t)
         self.report({"INFO"}, c["resumen"])
         return {"FINISHED"}
+
+
+class MAPA3D_OT_pegar(bpy.types.Operator):
+    bl_idname = "mapa3d.pegar"
+    bl_label = "Pegar lugar"
+    bl_description = "Sustituye el lugar por lo que haya en el portapapeles"
+
+    def execute(self, context):
+        t = lugar.limpia(context.window_manager.clipboard)
+        if not t:
+            self.report({"ERROR"}, "El portapapeles está vacío")
+            return {"CANCELLED"}
+        # los enlaces largos no caben en un campo de Blender: se guardan ya como coordenadas
+        try:
+            lat, lon = lugar.leer(t)
+        except (ValueError, OSError) as x:
+            self.report({"ERROR"}, str(x))
+            return {"CANCELLED"}
+        context.scene.mapa3d.lugar = "%.6f, %.6f" % (lat, lon)
+        return {"FINISHED"}
+
+
+def ver_bien(context, lado):
+    """Deja la escena lista: sol, cielo, vista de material con sombras y encuadre del mapa."""
+    e = context.scene
+    if not any(o.type == "LIGHT" and o.data.type == "SUN" and o.name in c.objects for c in mapas() for o in c.objects):
+        bpy.ops.mapa3d.sol()
+    w = e.world
+    if w is None:
+        w = e.world = bpy.data.worlds.new("Mapa 3D · Cielo")
+    if w.node_tree:
+        for n in w.node_tree.nodes:           # solo si el cielo es el gris de fábrica
+            if n.type == "BACKGROUND" and max(n.inputs[0].default_value[:3]) < 0.06 and not n.inputs[0].is_linked:
+                n.inputs[0].default_value, n.inputs[1].default_value = (0.62, 0.74, 0.90, 1), 0.45
+    if e.camera and e.camera.type == "CAMERA":
+        e.camera.data.clip_end = max(e.camera.data.clip_end, lado * 12)
+    for area in (context.screen.areas if context.screen else []):
+        if area.type == "VIEW_3D":
+            s = area.spaces.active
+            s.clip_end = max(s.clip_end, lado * 12)
+            s.shading.type = "MATERIAL"
+            s.shading.use_scene_lights = True
+            r = s.region_3d
+            r.view_perspective = "PERSP"
+            r.view_location, r.view_distance = (0, 0, 0), lado * 1.5
+            r.view_rotation = Euler((math.radians(58), 0, math.radians(35))).to_quaternion()
 
 
 class MAPA3D_OT_kml(bpy.types.Operator, ImportHelper):
@@ -340,6 +399,7 @@ class MAPA3D_PT_panel(bpy.types.Panel):
         a, l = context.scene.mapa3d, self.layout
         f = l.row(align=True)
         f.prop(a, "lugar", text="", icon="WORLD")
+        f.operator("mapa3d.pegar", text="", icon="PASTEDOWN")
         f.operator("mapa3d.kml", text="", icon="FILE_FOLDER")
         c = l.column(align=True)
         c.prop(a, "lado")
@@ -348,6 +408,10 @@ class MAPA3D_PT_panel(bpy.types.Panel):
         f = l.row(align=True)
         f.prop(a, "edif", toggle=True)
         f.prop(a, "veg", toggle=True)
+        if a.edif:
+            l.prop(a, "estilo", text="")
+            if a.estilo == "COLOR":
+                l.prop(a, "fotos")
         f = l.row()
         f.scale_y = 1.5
         f.operator("mapa3d.importar", icon="IMPORT")
@@ -355,7 +419,9 @@ class MAPA3D_PT_panel(bpy.types.Panel):
         if not ms:
             return
         l.prop(a, "reemplazar")
-        l.label(text=ms[-1]["resumen"])
+        c = l.column(align=True)
+        for t in ms[-1]["resumen"].split(" · "):
+            c.label(text=t)
         l.separator()
         l.label(text="Tu modelo")
         c = l.column(align=True)
@@ -371,7 +437,7 @@ class MAPA3D_PT_panel(bpy.types.Panel):
         l.operator("mapa3d.creditos", icon="COPYDOWN")
 
 
-CLASES = (Ajustes, MAPA3D_OT_importar, MAPA3D_OT_kml, MAPA3D_OT_apoyar, MAPA3D_OT_vaciar, MAPA3D_OT_sol, MAPA3D_OT_creditos, MAPA3D_PT_panel)
+CLASES = (Ajustes, MAPA3D_OT_pegar, MAPA3D_OT_importar, MAPA3D_OT_kml, MAPA3D_OT_apoyar, MAPA3D_OT_vaciar, MAPA3D_OT_sol, MAPA3D_OT_creditos, MAPA3D_PT_panel)
 
 
 def register():

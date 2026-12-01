@@ -2,6 +2,7 @@
 """Descargas. España: IGN (MDT05, MDS LiDAR, PNOA) y Catastro. Resto del mundo: Terrain Tiles, Sentinel-2 y OSM.
 Este módulo no usa bpy: se ejecuta en un hilo."""
 import hashlib
+import concurrent.futures
 import json
 import math
 import os
@@ -81,6 +82,24 @@ class Malla:
         v = self.v
         return ((v[iy, ix] * (1 - tx) + v[iy, ix + 1] * tx) * (1 - ty)
                 + (v[iy + 1, ix] * (1 - tx) + v[iy + 1, ix + 1] * tx) * ty)
+
+    def cubica(self, x, y):
+        """Interpolación Catmull-Rom: pasa por los datos y no deja facetas."""
+        h, w = self.v.shape
+        fx = np.clip((np.asarray(x) - self.x0) / self.c - 0.5, 0, w - 1)
+        fy = np.clip(h - 0.5 - (np.asarray(y) - self.y0) / self.c, 0, h - 1)
+        ix, iy = np.floor(fx).astype(int), np.floor(fy).astype(int)
+
+        def pesos(t):
+            return (-0.5 * t + t * t - 0.5 * t ** 3, 1 - 2.5 * t * t + 1.5 * t ** 3, 0.5 * t + 2 * t * t - 1.5 * t ** 3, 0.5 * (t ** 3 - t * t))
+        px, py = pesos(fx - ix), pesos(fy - iy)
+        out = 0.0
+        for j in range(4):
+            fila = self.v[np.clip(iy + j - 1, 0, h - 1), np.clip(ix - 1, 0, w - 1)] * px[0]
+            for i in range(1, 4):
+                fila = fila + self.v[np.clip(iy + j - 1, 0, h - 1), np.clip(ix + i - 1, 0, w - 1)] * px[i]
+            out = out + fila * py[j]
+        return out
 
 
 def _asc(ruta):
@@ -240,7 +259,8 @@ def catastro(red, caja, epsg):
             ident = next(iter(b.attrib.values()), "%s-%d" % (p, cont))
             plantas, polis = _parte(b)
             for k, pol in enumerate(polis):
-                res["%s#%d" % (ident, k)] = dict(anillos=pol, plantas=plantas, h=None)
+                ref = ident.split(".")[-1].split("_")[0]
+                res["%s#%d" % (ident, k)] = dict(anillos=pol, plantas=plantas, h=None, ref=ref if len(ref) == 14 else None)
         if cont >= 4900 and prof < 4:
             mx, my = (x0 + x1) / 2, (y0 + y1) / 2
             for c in ((x0, y0, mx, my), (mx, y0, x1, my), (x0, my, mx, y1), (mx, my, x1, y1)):
@@ -254,6 +274,41 @@ def catastro(red, caja, epsg):
             red.aviso("Edificios del Catastro %d/%d" % (i * k + j + 1, k * k))
             trozo(x0 + i * s, y0 + j * s, x0 + (i + 1) * s, y0 + (j + 1) * s, 0)
     return [r for r in res.values() if _dentro(r["anillos"][0], caja)]
+
+
+def fotos_fachada(red, d, tope):
+    """Foto de fachada de las parcelas más cercanas al centro. Solo se usa para sacar su color."""
+    d["cache_color"] = os.path.join(red.cache, "colores_fachada_2.json")
+    try:
+        with open(d["cache_color"], encoding="utf8") as f:
+            d["colores"] = json.load(f)
+    except (OSError, ValueError):
+        d["colores"] = {}
+    dist = {}
+    for b in d["edificios"]:
+        r = b.get("ref")
+        if r and b["plantas"] > 0:
+            c = b["anillos"][0].mean(0) - (d["e"], d["n"])
+            dist[r] = min(dist.get(r, 1e9), float(c @ c))
+    refs = [r for r in sorted(dist, key=dist.get)[:tope] if r not in d["colores"]]
+    d["fotos"] = {}
+    if not refs:
+        return
+
+    def una(r):
+        u = "https://ovc.catastro.meh.es/OVCServWeb/OVCWcfLibres/OVCFotoFachada.svc/RecuperarFotoFachadaGet?ReferenciaCatastral=" + r
+        try:
+            return r, red.bajar(u, ".jpg", tipo="image/jpeg", intentos=1, espera=25)
+        except OSError:
+            return r, None
+
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        for k, (r, p) in enumerate(ex.map(una, refs)):
+            red.aviso("Fotos de fachada %d/%d" % (k + 1, len(refs)))
+            if p:
+                d["fotos"][r] = p
+    if len(refs) >= 10 and len(d["fotos"]) < len(refs) * 0.5:
+        d["avisos"].append("Catastro solo ha dado %d de %d fotos de fachada" % (len(d["fotos"]), len(refs)))
 
 
 def _dentro(a, caja):
@@ -336,7 +391,8 @@ def osm(red, tm, caja):
             continue
         for a in polis:
             if len(a[0]) > 2 and _dentro(a[0], caja):
-                out.append(dict(anillos=a, plantas=int(_num(t.get("building:levels")) or 2), h=_num(t.get("height")), base=_num(t.get("min_height")) or 0.0))
+                out.append(dict(anillos=a, plantas=int(_num(t.get("building:levels")) or 2), h=_num(t.get("height")), base=_num(t.get("min_height")) or 0.0,
+                                forma=t.get("roof:shape"), alto_tejado=_num(t.get("roof:height"))))
     return out
 
 
@@ -386,7 +442,15 @@ def mundo(red, lat, lon, lado, px, edif, veg):
     return out
 
 
-def descargar(red, lat, lon, lado, px, edif=True, veg=True, fuente="AUTO"):
+def descargar(red, lat, lon, lado, px, edif=True, veg=True, fuente="AUTO", estilo="BLANCO", fotos=120):
+    d = _descargar(red, lat, lon, lado, px, edif, veg, fuente)
+    d["estilo"] = estilo
+    if estilo == "COLOR" and fotos and d["edificios"]:
+        fotos_fachada(red, d, fotos)
+    return d
+
+
+def _descargar(red, lat, lon, lado, px, edif, veg, fuente):
     if fuente == "ES" or (fuente == "AUTO" and posible_espana(lat, lon)):
         try:
             return espana(red, lat, lon, lado, px, edif, veg)
