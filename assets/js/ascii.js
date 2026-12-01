@@ -381,6 +381,25 @@
         g.str(17, 9 + i * 2, A[i].substr(0, n), i === A.length - 1 ? INK : SOFT);
         if (n < A[i].length && Math.floor(t * 3) % 2) g.mark(17 + n, 9 + i * 2, '#', ACC);
       }
+    },
+    /* Mapa 3D: un relieve que se levanta, gira despacio y recibe un volumen */
+    'mapa-3d': function (g, t) {
+      var tt = t % 12, up = easeOut(tt / 2.4) * (1 - easeOut((tt - 11) / 1)), a = 0.6 + t * 0.12, ca = Math.cos(a), sa = Math.sin(a), n = 15, i, j, P = [];
+      var alt = function (x, y) { return 3.4 * Math.exp(-((x - 0.45) * (x - 0.45) + (y + 0.35) * (y + 0.35)) / 0.16) + 2.2 * Math.exp(-((x + 0.5) * (x + 0.5) + (y - 0.4) * (y - 0.4)) / 0.1) + 0.5 * Math.sin(x * 5) * Math.cos(y * 4); };
+      var pr = function (x, y, z) { var u = x * ca - y * sa, v = x * sa + y * ca; return [24 + u * 17, 11 + v * 4.2 - z * 1.5]; };
+      for (j = 0; j < n; j++) for (i = 0; i < n; i++) { var x = i / (n - 1) * 2 - 1, y = j / (n - 1) * 2 - 1; P.push(pr(x, y, alt(x, y) * up)); }
+      for (j = 0; j < n; j++) for (i = 0; i < n; i++) {
+        var p = P[j * n + i];
+        if (i < n - 1) g.line(p[0], p[1], P[j * n + i + 1][0], P[j * n + i + 1][1], j % 7 === 0 ? INK : SOFT);
+        if (j < n - 1) g.line(p[0], p[1], P[(j + 1) * n + i][0], P[(j + 1) * n + i][1], i % 7 === 0 ? INK : SOFT);
+      }
+      if (tt > 3 && tt < 11) {
+        var dz = 7 * (1 - easeOut((tt - 3) / 1.1)), c = [[-0.16, -0.12], [0.16, -0.12], [0.16, 0.12], [-0.16, 0.12]], z0 = alt(0, 0) + dz, b, h;
+        for (i = 0; i < 4; i++) {
+          b = pr(c[i][0], c[i][1], z0); h = pr(c[i][0], c[i][1], z0 + 1.9); var q = c[(i + 1) % 4], b2 = pr(q[0], q[1], z0), h2 = pr(q[0], q[1], z0 + 1.9);
+          g.line(b[0], b[1], b2[0], b2[1], ACC, '#'); g.line(h[0], h[1], h2[0], h2[1], ACC, '#'); g.line(b[0], b[1], h[0], h[1], ACC, '#');
+        }
+      }
     }
   };
 

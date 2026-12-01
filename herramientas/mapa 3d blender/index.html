@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="es" data-mode="software">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mapa 3D para Blender | Jesús Ortiz Muñoz</title>
+<meta name="description" content="Plugin de Blender: pega unas coordenadas o un enlace de Google Maps e importa el terreno, los edificios y los árboles reales.">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<script>(function(){var r=document.documentElement,t;try{t=localStorage.getItem('jom-theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';r.setAttribute('data-mode',t==='light'?'arquitectura':'software')})()</script>
+<link rel="preload" href="../../assets/fonts/highland-gothic-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../assets/css/fonts.css">
+<link rel="stylesheet" href="../../design-system/tokens.css">
+<link rel="stylesheet" href="app.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="jom-bar"><a href="../../herramientas.html" data-en="Back to tools">Volver a herramientas</a></div>
+<main>
+  <section class="stage" aria-label="Ejemplos importados con el plugin" data-en-label="Examples imported with the plugin">
+    <canvas id="vista" tabindex="0"></canvas>
+    <img id="render" src="ejemplos/ronda.webp" alt="Render en Blender de Ronda" width="1600" height="1000" loading="lazy" hidden>
+    <p id="estado" role="status"></p>
+    <div class="ui ui--top">
+      <div class="seg" role="group" id="sitios" aria-label="Ejemplo"></div>
+    </div>
+    <div class="ui ui--bottom">
+      <p class="dato"><b id="coord"></b><span id="resumen"></span><small id="credito"></small></p>
+      <div class="acciones">
+        <button class="btn" type="button" id="poner" aria-pressed="false" data-en="Place a volume">Poner un volumen</button>
+        <button class="btn" type="button" id="verRender" aria-pressed="false" data-en="See the render">Ver el render</button>
+        <a class="btn btn--primary" href="mapa_3d-1.0.0.zip" download data-en="Download plugin">Descargar plugin</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="texto">
+    <h1 data-en="The real place, inside Blender">El lugar real, dentro de Blender</h1>
+    <p class="lead" data-en="Paste coordinates or a Google Maps link. The plugin brings in the terrain, the city and the trees at true scale.">Pega unas coordenadas o un enlace de Google Maps. El plugin trae el terreno, la ciudad y los árboles a escala real.</p>
+    <div class="cols">
+      <div>
+        <h2 data-en="Install">Instalar</h2>
+        <ol>
+          <li data-en="Download the zip. It works with Blender 4.2 or later; tested in 5.2.">Descarga el zip. Es para Blender 4.2 o posterior; probado en 5.2.</li>
+          <li data-en="In Preferences, Get Extensions, choose Install from Disk.">En Preferencias, Obtener extensiones, elige Instalar desde disco.</li>
+          <li data-en="Turn on Allow Online Access in Preferences, System.">Activa Permitir acceso en línea en Preferencias, Sistema.</li>
+        </ol>
+      </div>
+      <div>
+        <h2 data-en="Use">Usar</h2>
+        <ol>
+          <li data-en="Press N and open the Mapa 3D tab.">Pulsa N y abre la pestaña Mapa 3D.</li>
+          <li data-en="Paste the place, or open a Google Earth KML, and import.">Pega el lugar, o abre un KML de Google Earth, e importa.</li>
+          <li data-en="Select your model: rest it on the terrain and clear its plot.">Selecciona tu modelo: apóyalo en el terreno y vacía su solar.</li>
+          <li data-en="Set the real sun for the date and time, and render.">Pon el sol real del día y la hora, y renderiza.</li>
+        </ol>
+      </div>
+      <div>
+        <h2 data-en="Where it comes from">De dónde sale</h2>
+        <ul>
+          <li data-en="Spain: IGN terrain every 5 m, PNOA aerial photo, LiDAR heights and Cadastre buildings.">España: relieve del IGN cada 5 m, ortofoto PNOA, alturas LiDAR y edificios del Catastro.</li>
+          <li data-en="Rest of the world: open terrain and OpenStreetMap buildings, with less detail.">Resto del mundo: relieve abierto y edificios de OpenStreetMap, con menos detalle.</li>
+          <li data-en="Roofs are flat and façades carry no photo.">Las cubiertas son planas y las fachadas no llevan foto.</li>
+        </ul>
+      </div>
+      <div>
+        <h2 data-en="Why not Google’s 3D">Por qué no el 3D de Google</h2>
+        <p data-en="Google only gives the location here. Its terms do not allow extracting its 3D or using it offline, and it blocks those tiles for new European accounts. This data is open: you can publish the render with the credit.">De Google solo se toma la ubicación. Sus condiciones no permiten extraer su 3D ni usarlo sin conexión, y bloquea esas teselas a las cuentas europeas nuevas. Estos datos son abiertos: puedes publicar el render con su crédito.</p>
+      </div>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

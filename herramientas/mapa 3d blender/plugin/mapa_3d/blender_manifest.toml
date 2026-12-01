@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+id = "mapa_3d"
+version = "1.0.0"
+name = "Mapa 3D"
+tagline = "Terreno y ciudad reales a partir de unas coordenadas"
+maintainer = "Jesús Ortiz Muñoz"
+type = "add-on"
+website = "https://ortizmozjesus.github.io/JOM/herramientas.html#mapa-3d-blender"
+tags = ["Import-Export", "Scene"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Jesús Ortiz Muñoz"]
+
+[permissions]
+network = "Descargar relieve, ortofoto y edificios"
+files = "Guardar descargas en caché y leer KML"
